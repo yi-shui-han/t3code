@@ -1,5 +1,5 @@
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { AntigravitySettings } from "@t3tools/contracts/settings";
+import type { AntigravitySettings, ServerSettings } from "@t3tools/contracts/settings";
 import { UsageReadError } from "@t3tools/contracts/usage";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
@@ -24,6 +24,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 import { resolveAntigravityInstanceDirectories } from "../antigravityAuthSupport.ts";
+import { readAntigravityRequests } from "./antigravityRequests.ts";
 import {
   ANTIGRAVITY_CACHE_FILE_NAME,
   antigravityRateModel,
@@ -316,30 +317,56 @@ const make = Effect.gen(function* () {
 
 export const layer = Layer.effect(AntigravityUsage, make);
 
+/** Configured instances that are off or not allowed. */
+const unreadInstanceIds = (
+  instances: ReadonlyArray<ProviderUsageInstance<AntigravitySettings>>,
+  settings: ServerSettings,
+) => {
+  const read = new Set(instances.map(({ instanceId }) => instanceId));
+  return Object.entries(settings.providerInstances)
+    .filter(
+      ([id, instance]) =>
+        instance.driver === "antigravity" && !read.has(ProviderInstanceId.make(id)),
+    )
+    .map(([id]) => ProviderInstanceId.make(id));
+};
+
 export const antigravityUsageReader: ProviderUsageReader<AntigravitySettings, AntigravityUsage> = {
   kind: "scan",
   provider: "antigravity",
   rateModel: antigravityRateModel,
   awaitPersisted: () => AntigravityUsage.pipe(Effect.flatMap((usage) => usage.awaitPersisted)),
-  scan: ({ instances, settings, windowStartMs, retentionCutoffMs, fromMemory, maxStaleMs }) => {
-    const read = new Set(instances.map(({ instanceId }) => instanceId));
-    const unreadInstanceIds = Object.entries(settings.providerInstances)
-      .filter(
-        ([id, instance]) =>
-          instance.driver === "antigravity" && !read.has(ProviderInstanceId.make(id)),
-      )
-      .map(([id]) => ProviderInstanceId.make(id));
-    return AntigravityUsage.pipe(
+  scan: ({ instances, settings, windowStartMs, retentionCutoffMs, fromMemory, maxStaleMs }) =>
+    AntigravityUsage.pipe(
       Effect.flatMap((usage) =>
         usage.scan({
           instances,
-          unreadInstanceIds,
+          unreadInstanceIds: unreadInstanceIds(instances, settings),
           windowStartMs,
           retentionCutoffMs,
           ...(fromMemory === undefined ? {} : { fromMemory }),
           ...(maxStaleMs === undefined ? {} : { maxStaleMs }),
         }),
       ),
+    ),
+  readRequests: Effect.fn("antigravityUsageReader.readRequests")(function* ({
+    instances,
+    settings,
+    sinceMs,
+  }) {
+    const usage = yield* AntigravityUsage;
+    const sources = yield* usage
+      .scan({
+        instances,
+        unreadInstanceIds: unreadInstanceIds(instances, settings),
+        windowStartMs: sinceMs,
+        // The summary's scan decides when a deleted conversation stops counting.
+        retentionCutoffMs: 0,
+      })
+      .pipe(Effect.orElseSucceed((): ReadonlyArray<ProviderUsageScan> => []));
+    return yield* readAntigravityRequests(
+      sources.flatMap((source) => source.files ?? []),
+      sinceMs,
     );
-  },
+  }),
 };

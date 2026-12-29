@@ -29,7 +29,7 @@ const TIME_WRAPPER_FIELDS: ReadonlySet<number> = new Set([4]);
 const TIMESTAMP_FIELDS: ReadonlySet<number> = new Set([1, 2]);
 const TRAJECTORY_FIELDS: ReadonlySet<number> = new Set([2]);
 
-function fields(bytes: Uint8Array, wanted?: ReadonlySet<number>): Fields {
+export function fields(bytes: Uint8Array, wanted?: ReadonlySet<number>): Fields {
   let offset = 0;
   const result: Fields = new Map();
   const varint = () => {
@@ -79,23 +79,23 @@ function fields(bytes: Uint8Array, wanted?: ReadonlySet<number>): Fields {
   return result;
 }
 
-const numberAt = (value: Fields, key: number) => {
+export const numberAt = (value: Fields, key: number) => {
   const entry = value.get(key)?.[0];
   return typeof entry === "number" ? entry : 0;
 };
-const bytesAt = (value: Fields, key: number) => {
+export const bytesAt = (value: Fields, key: number) => {
   const entry = value.get(key)?.[0];
   return entry instanceof Uint8Array ? entry : undefined;
 };
-const nested = (value: Fields, key: number, wanted?: ReadonlySet<number>) => {
+export const nested = (value: Fields, key: number, wanted?: ReadonlySet<number>) => {
   const bytes = bytesAt(value, key);
   return bytes === undefined ? new Map<number, FieldValue[]>() : fields(bytes, wanted);
 };
-const textAt = (value: Fields, key: number) => {
+export const textAt = (value: Fields, key: number) => {
   const bytes = bytesAt(value, key);
   return bytes === undefined ? "" : utf8Decoder.decode(bytes).trim();
 };
-const timestamp = (value: Fields) => {
+export const timestamp = (value: Fields) => {
   const seconds = numberAt(value, 1);
   return seconds > 0 ? seconds * 1000 + Math.floor(numberAt(value, 2) / 1_000_000) : null;
 };
@@ -168,7 +168,7 @@ export const antigravityRateModel = (model: string) => {
     model.startsWith("gemini-") && /-[bh]$/.test(model)
       ? model.slice(0, -2)
       : model.replace(
-          /-(?:extra-low|low|medium|high|tiered|control|thinking|agent|orchestrator|trial|n|r)$/,
+          /-(?:extra-low|low|medium|high|xhigh|tiered|control|thinking|agent|orchestrator|trial|n|r)$/,
           "",
         );
   return /^gemini-3-flash-(?:agent(?:-[ab])?|[ab])$/.test(model)
@@ -191,7 +191,7 @@ function withRateModel(record: UsageRecord): UsageRecord {
   return rateModel === record.model ? record : { ...record, rateModel };
 }
 
-function modelName(name: string): string {
+export function antigravityModelName(name: string): string {
   if (name) {
     const normalized = name
       .toLowerCase()
@@ -249,7 +249,9 @@ function metadata(bytes: Uint8Array, step: boolean): Metadata {
     const retryUsage = bytesAt(fields(retry, RETRY_FIELDS), 2);
     if (retryUsage !== undefined) usages.push(fields(retryUsage.slice(), USAGE_FIELDS));
   }
-  const names = [textAt(model, step ? 12 : 19), textAt(model, step ? 8 : 21)].map(modelName);
+  const names = [textAt(model, step ? 12 : 19), textAt(model, step ? 8 : 21)].map(
+    antigravityModelName,
+  );
   return {
     model:
       names.find(isConcreteModel) ?? names.find((name) => name && !/^model[_-]/.test(name)) ?? "",

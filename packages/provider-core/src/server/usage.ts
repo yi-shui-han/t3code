@@ -190,6 +190,7 @@ export type ProviderUsageReader<Config, R> =
       /** Absent when the source says nothing about a request beyond its usage. */
       readonly readRequests?: (input: {
         readonly instances: ReadonlyArray<ProviderUsageInstance<Config>>;
+        readonly settings: ServerSettings;
         readonly sinceMs: number;
       }) => Effect.Effect<ReadonlyArray<UsageRequestRecord>, never, R>;
       /** Flushes any debounced disk cache associated with this scan reader. */

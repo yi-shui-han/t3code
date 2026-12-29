@@ -2906,7 +2906,7 @@ export const make = Effect.gen(function* () {
           const instances = yield* usageInstances(driver, settings);
           if (instances.length === 0) return [];
           if (reader.readRequests !== undefined) {
-            return yield* reader.readRequests({ instances, sinceMs });
+            return yield* reader.readRequests({ instances, settings, sinceMs });
           }
           const sources = yield* reader.scan({
             instances,
