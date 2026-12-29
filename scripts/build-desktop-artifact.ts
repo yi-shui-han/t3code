@@ -3411,6 +3411,8 @@ function collectUnpackedAsarFiles(
 const countPayloadFiles = Effect.fn("desktopArtifact.countPayloadFiles")(function* (root: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  // Prepared V8 compile cache files are generated per-chunk in afterPack, separate from unpacked node_modules.
+  const compileCacheDir = path.join(root, "resources", "server-compile-cache");
   const pendingDirectories = [root];
   let count = 0;
 
@@ -3420,6 +3422,7 @@ const countPayloadFiles = Effect.fn("desktopArtifact.countPayloadFiles")(functio
     const entries = yield* fs.readDirectoryEntries(directory);
     for (const { name, type } of entries) {
       const entryPath = path.join(directory, name);
+      if (entryPath === compileCacheDir) continue;
       const kind = yield* resolveEntryType(fs, entryPath, type);
       if (kind === "Directory") {
         pendingDirectories.push(entryPath);

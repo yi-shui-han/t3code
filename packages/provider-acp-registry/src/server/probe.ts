@@ -479,8 +479,15 @@ const discoverAcpRegistryModelOptions = Effect.fn("AcpRegistryProbe.discoverMode
 
 const isolateDeepSeekProbeHistory = Effect.fn("AcpRegistryProbe.isolateDeepSeekProbeHistory")(
   function* (commandPath: string, spawn: AcpSessionRuntime.AcpSpawnInput) {
-    const executable = (commandPath || spawn.command).split(/[\\/]/u).at(-1) ?? "";
-    if (!/^dsh(?:\.cmd|\.exe)?$/iu.test(executable)) return spawn;
+    const resolvedCommand = commandPath || spawn.command;
+    const executable = resolvedCommand.split(/[\\/]/u).at(-1) ?? "";
+    const isDshExecutable =
+      /^dsh(?:\.cmd|\.exe)?$/iu.test(executable) ||
+      /deepseek/iu.test(executable) ||
+      spawn.args.some((arg) =>
+        /(?:@deepseek-ai[\\/]dsh-desktop-host|dsh-desktop-host)/iu.test(arg),
+      );
+    if (!isDshExecutable) return spawn;
 
     const argumentSeparator = spawn.args.indexOf("--");
     const launcherArgs =

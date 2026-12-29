@@ -4143,4 +4143,118 @@ describe("UsageService", () => {
         );
       }),
   );
+
+  it.effect(
+    "scans DeepSeek Harness ACP session logs when allowed and prompts only DeepSeek ACP instances",
+    () =>
+      Effect.gen(function* () {
+        const { home } = yield* setup;
+        const dshHome = NodePath.join(home, ".dsh");
+        const sessionDir = NodePath.join(dshHome, "sessions", "--work--", "session-dsh-1");
+        yield* Effect.promise(async () => {
+          await NodeFSP.mkdir(sessionDir, { recursive: true });
+          const ts = Date.parse("2026-08-02T12:00:00Z");
+          const frame1 = NodeZlib.zstdCompressSync(
+            Buffer.from(
+              `${JSON.stringify({ type: "session", version: 4, id: "session-dsh-1" })}\n`,
+            ),
+            { params: { [NodeZlib.constants.ZSTD_c_checksumFlag]: 1 } },
+          );
+          const frame2 = NodeZlib.zstdCompressSync(
+            Buffer.from(
+              `${JSON.stringify({
+                type: "assistant/message",
+                seq: 2,
+                time: ts,
+                data: {
+                  turn: 1,
+                  step: 1,
+                  message: { id: "dsh-msg-1", source: { model: "deepseek-flash" } },
+                  usage: { inputTokens: 800, outputTokens: 150, cacheReadTokens: 400 },
+                },
+              })}\n`,
+            ),
+            { params: { [NodeZlib.constants.ZSTD_c_checksumFlag]: 1 } },
+          );
+          const filePath = NodePath.join(sessionDir, "session.v4.jsonl.zstd");
+          await NodeFSP.writeFile(filePath, Buffer.concat([frame1, frame2]));
+          await NodeFSP.utimes(filePath, ts / 1000, ts / 1000);
+        });
+
+        const dshId = ProviderInstanceId.make("acpRegistry_deepseek_harness");
+        const devinId = ProviderInstanceId.make("acpRegistry_devin");
+        const dshInstance: ProviderInstanceConfig = {
+          driver: ProviderDriverKind.make("acpRegistry"),
+          displayName: "DeepSeek Harness",
+          enabled: true,
+          config: {
+            source: "local",
+            commandPath: "dsh",
+            commandArgs: ["--profile", "acp"],
+          },
+          environment: [{ name: "DSH_HOME", value: dshHome, sensitive: false }],
+        };
+        const devinInstance: ProviderInstanceConfig = {
+          driver: ProviderDriverKind.make("acpRegistry"),
+          displayName: "Devin",
+          enabled: true,
+          config: {
+            source: "registry",
+            agentId: "devin",
+          },
+        };
+        const baseInstances: Record<ProviderInstanceId, ProviderInstanceConfig> = {
+          [dshId]: dshInstance,
+          [devinId]: devinInstance,
+        };
+
+        // Unasked DeepSeek instance prompts only for DeepSeek, then scans once allowed.
+        yield* Effect.gen(function* () {
+          const settingsService = yield* ServerSettings.ServerSettingsService;
+          yield* settingsService.updateSettings({ providerInstances: baseInstances });
+
+          const service = yield* UsageService.make;
+          const asked = yield* service.readSummary(WINDOW);
+          assert.strictEqual(
+            asked.buckets.filter((bucket) => bucket.provider === "deepseek").length,
+            0,
+          );
+          const requests = asked.accessRequests ?? [];
+          assert.isTrue(
+            requests.some(
+              (request) => request.instanceId === dshId && request.provider === "deepseek",
+            ),
+          );
+          assert.isFalse(requests.some((request) => request.instanceId === devinId));
+
+          yield* settingsService.updateSettings({
+            providerInstances: {
+              ...baseInstances,
+              [dshId]: { ...dshInstance, usageAccess: "allowed" },
+            },
+          });
+          const allowed = yield* service.readSummary(WINDOW);
+          const deepseekBuckets = allowed.buckets.filter(
+            (bucket) => bucket.provider === "deepseek",
+          );
+          assert.strictEqual(deepseekBuckets.length, 1);
+          assert.strictEqual(deepseekBuckets[0]?.model, "deepseek-flash");
+          assert.strictEqual(deepseekBuckets[0]?.totals.uncachedInputTokens, 800);
+          assert.strictEqual(deepseekBuckets[0]?.totals.cachedInputTokens, 400);
+          assert.strictEqual(deepseekBuckets[0]?.totals.outputTokens, 150);
+          assert.isFalse(
+            (allowed.accessRequests ?? []).some((request) => request.instanceId === devinId),
+          );
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            layerService({
+              prefix: "usage-service-deepseek-test",
+              home,
+              settings: { providerInstances: baseInstances },
+            }),
+          ),
+        );
+      }),
+  );
 });

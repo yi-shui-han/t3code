@@ -81,6 +81,7 @@ export interface TranscriptUsageFormat<State> {
 
 export interface ProviderUsageInstance<Config> {
   readonly instanceId: ProviderInstanceId;
+  readonly displayName?: string | undefined;
   /** Undefined for invalid stored config; config-independent readers should still read history. */
   readonly config: Config | undefined;
   readonly environment: NodeJS.ProcessEnv;
@@ -113,16 +114,21 @@ export interface ProviderUsageScanInput<Config> {
   readonly stateDir?: string;
 }
 
-interface ProviderUsageRateModel {
+interface ProviderUsageRateModel<Config> {
   /**
    * The rate-table name for a model ID this provider records with a separate `rateModel`, so
    * usage mapped onto that ID prices like the provider's own records of it.
    */
   readonly rateModel?: (model: string) => string;
+  /**
+   * Optional instance predicate for shared drivers (such as ACP Registry) where only a subset of
+   * instances belong to this usage reader.
+   */
+  readonly matchesInstance?: (instance: ProviderUsageInstance<Config>) => boolean;
 }
 
 export type ProviderUsageReader<Config, R> =
-  | (ProviderUsageRateModel & {
+  | (ProviderUsageRateModel<Config> & {
       readonly kind: "transcripts";
       readonly provider: UsageProviderKind;
       readonly format: TranscriptUsageFormat<unknown>;
@@ -145,7 +151,7 @@ export type ProviderUsageReader<Config, R> =
         R
       >;
     })
-  | (ProviderUsageRateModel & {
+  | (ProviderUsageRateModel<Config> & {
       readonly kind: "scan";
       readonly provider: UsageProviderKind;
       /** Fails only when the whole usage read cannot go on; an unreadable source is a status. */

@@ -13,6 +13,7 @@ import {
   AnthropicIcon,
   AntigravityIcon,
   ClaudeAI,
+  DeepSeekIcon,
   Icon,
   OllamaIcon,
   OpenAI,
@@ -132,6 +133,8 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
     agentId: props.acpRegistryAgentId,
     iconUrl: props.acpRegistryIconUrl,
   });
+  const isDeepSeekAcp =
+    isAcpRegistry && acpRegistryIconUrl === null && /deepseek/iu.test(props.displayName);
 
   const compact = props.size === "compact";
   const tab = providerInstanceTabMetrics(compact ? 14 : 20);
@@ -184,7 +187,9 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
       style={accentStyle}
       data-provider-accent-color={accentColor}
     >
-      {isAcpRegistry ? (
+      {isDeepSeekAcp ? (
+        <DeepSeekIcon className={cn("size-5 shrink-0", iconClassName)} aria-hidden />
+      ) : isAcpRegistry ? (
         <AcpRegistryAgentIcon
           className={cn("size-5 rounded-none bg-transparent", iconClassName)}
           fallbackClassName="size-full"

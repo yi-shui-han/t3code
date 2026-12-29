@@ -23,6 +23,7 @@ export const UsageProviderKind = Schema.Literals([
   "pi",
   "muse",
   "githubCopilot",
+  "deepseek",
 ]);
 export type UsageProviderKind = typeof UsageProviderKind.Type;
 
@@ -202,4 +203,48 @@ export class UsageReadError extends Schema.TaggedError<UsageReadError>()("UsageR
   override get message(): string {
     return `Usage read failed (${this.reason}): ${this.detail}`;
   }
+}
+
+const DSH_EXECUTABLE_PATTERN = /^dsh(?:\.cmd|\.exe)?$/iu;
+const DEEPSEEK_IDENTITY_PATTERN = /deepseek/iu;
+const DSH_ARG_PATTERN = /(?:@deepseek-ai[\\/]dsh-desktop-host|dsh-desktop-host|deepseek-harness)/iu;
+
+/**
+ * Recognizes an ACP Registry provider instance backed by DeepSeek Harness (`dsh`),
+ * whether launched via the `dsh` binary or through `DeepSeek Harness.exe` + `dsh-desktop-host`.
+ */
+export function isDeepSeekHarnessAcpInstance(input: {
+  readonly instanceId?: string | undefined;
+  readonly displayName?: string | undefined;
+  readonly config?: unknown;
+}): boolean {
+  const cfg =
+    typeof input.config === "object" && input.config !== null
+      ? (input.config as Record<string, unknown>)
+      : undefined;
+  const agentId = typeof cfg?.["agentId"] === "string" ? cfg["agentId"].trim() : "";
+  if (agentId.length > 0 && (/^dsh$/iu.test(agentId) || DEEPSEEK_IDENTITY_PATTERN.test(agentId))) {
+    return true;
+  }
+  const commandPath = typeof cfg?.["commandPath"] === "string" ? cfg["commandPath"].trim() : "";
+  if (commandPath.length > 0) {
+    const executable = commandPath.split(/[\\/]/u).at(-1) ?? "";
+    if (DSH_EXECUTABLE_PATTERN.test(executable) || DEEPSEEK_IDENTITY_PATTERN.test(commandPath)) {
+      return true;
+    }
+  }
+  const commandArgs = Array.isArray(cfg?.["commandArgs"]) ? cfg["commandArgs"] : undefined;
+  if (
+    commandArgs !== undefined &&
+    commandArgs.some((arg) => typeof arg === "string" && DSH_ARG_PATTERN.test(arg))
+  ) {
+    return true;
+  }
+  if (input.instanceId && DEEPSEEK_IDENTITY_PATTERN.test(input.instanceId)) {
+    return true;
+  }
+  if (input.displayName && DEEPSEEK_IDENTITY_PATTERN.test(input.displayName)) {
+    return true;
+  }
+  return false;
 }

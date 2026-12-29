@@ -822,7 +822,7 @@ export const make = Effect.gen(function* () {
       entries.push([defaultId, { driver: driver.driverKind }]);
     }
     const decodeConfig = Schema.decodeUnknownOption(driver.configSchema);
-    return yield* Effect.forEach(
+    const decoded = yield* Effect.forEach(
       entries.filter(
         ([, instance]) =>
           usageInstanceEnabled(instance) &&
@@ -833,6 +833,7 @@ export const make = Effect.gen(function* () {
       Effect.fnUntraced(function* ([id, instance]) {
         const instanceConfig: ProviderUsageInstance<Config> = {
           instanceId: ProviderInstanceId.make(id),
+          ...(instance.displayName === undefined ? {} : { displayName: instance.displayName }),
           config: Option.getOrUndefined(decodeConfig(instance.config ?? {})),
           environment: yield* mergeProviderInstanceEnvironment(
             instance.environment,
@@ -843,6 +844,8 @@ export const make = Effect.gen(function* () {
         return instanceConfig;
       }),
     );
+    const matchesInstance = driver.usage?.matchesInstance;
+    return matchesInstance === undefined ? decoded : decoded.filter(matchesInstance);
   });
 
   // Enabled instances nobody has answered for yet. Finding a transcript folder only resolves paths.
@@ -1158,6 +1161,7 @@ export const make = Effect.gen(function* () {
     "CLAUDE_CONFIG_DIR",
     "CODEX_HOME",
     "COPILOT_HOME",
+    "DSH_HOME",
     "HOME",
     "USERPROFILE",
     "PI_CODING_AGENT_DIR",
@@ -1220,6 +1224,21 @@ export const make = Effect.gen(function* () {
             : cursorKey.length > 0
               ? `sha256:${hashCacheDiscriminator(cursorKey)}`
               : null;
+        const acpDiscriminator =
+          instance.driver === "acpRegistry"
+            ? [
+                instance.displayName ?? null,
+                typeof instanceConfig?.["agentId"] === "string" ? instanceConfig["agentId"] : null,
+                typeof instanceConfig?.["commandPath"] === "string"
+                  ? instanceConfig["commandPath"]
+                  : null,
+                Array.isArray(instanceConfig?.["commandArgs"])
+                  ? instanceConfig["commandArgs"].filter(
+                      (arg): arg is string => typeof arg === "string",
+                    )
+                  : null,
+              ]
+            : null;
         return [
           id,
           instance.driver,
@@ -1230,6 +1249,7 @@ export const make = Effect.gen(function* () {
           typeof instanceConfig?.["binaryPath"] === "string" ? instanceConfig["binaryPath"] : null,
           piSessionDir,
           cursorAccountDiscriminator,
+          acpDiscriminator,
           safeEnv,
         ] as const;
       })

@@ -11,7 +11,11 @@ import {
   withProviderUsageAccess,
 } from "@t3tools/contracts/providerInstance";
 import type { ServerConfig, ServerProvider } from "@t3tools/contracts/server";
-import type { UsageAccessRequest, UsageSummary } from "@t3tools/contracts/usage";
+import {
+  isDeepSeekHarnessAcpInstance,
+  type UsageAccessRequest,
+  type UsageSummary,
+} from "@t3tools/contracts/usage";
 
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
 import { mSource, msg } from "gt-i18n";
@@ -94,7 +98,10 @@ export const mayAskForUsageAccess = (
   config?.providers.some(
     ({ driver, enabled, instanceId }) =>
       enabled &&
-      usageAccessReadsSentence(driver) !== null &&
+      instanceUsageReadsSentence(
+        instanceId,
+        config.settings.providerInstances[instanceId] ?? { driver },
+      ) !== null &&
       config.settings.providerInstances[instanceId]?.usageAccess === undefined,
   ) ?? false;
 
@@ -133,6 +140,22 @@ export function usageAccessReadsSentence(driver: string, resolve: M = mSource): 
     default:
       return null;
   }
+}
+
+/** {@link usageAccessReadsSentence} for one instance: of the ACP agents, only DeepSeek Harness is read. */
+export function instanceUsageReadsSentence(
+  instanceId: ProviderInstanceId,
+  instance: Pick<ProviderInstanceConfig, "driver" | "displayName" | "config">,
+  resolve: M = mSource,
+): string | null {
+  if (instance.driver !== "acpRegistry") return usageAccessReadsSentence(instance.driver, resolve);
+  return isDeepSeekHarnessAcpInstance({
+    instanceId,
+    displayName: instance.displayName,
+    config: instance.config,
+  })
+    ? resolve(msg("Counts its session history on your Usage page."))
+    : null;
 }
 
 /** One agent, on one environment, that waits for an answer. */
