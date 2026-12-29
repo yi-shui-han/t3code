@@ -28,6 +28,33 @@ export interface UsageRecord {
   readonly dedupeKey: string | null;
 }
 
+/** A model request: its usage, and what else its log says about it. */
+export interface UsageRequestRecord {
+  /** `timestampMs` is when the request finished; a failed one can have no tokens. */
+  readonly record: UsageRecord;
+  readonly startedAtMs?: number;
+  /** From the request's start to its first token. */
+  readonly firstTokenMs?: number;
+  readonly endpoint?: string;
+  readonly effort?: string;
+  readonly protocol?: string;
+  /** Present when the request failed; empty when the log gives no reason. */
+  readonly failure?: string;
+}
+
+/** Turns one transcript's lines into requests. */
+export interface UsageRequestLog {
+  /** Takes each line with a marker in order, and the usage its format read from it. */
+  line(parsed: unknown, records: readonly UsageRecord[]): void;
+  finish(): readonly UsageRequestRecord[];
+}
+
+export interface UsageRequestLogFormat {
+  /** Lines the log needs besides those with usage. */
+  readonly markers: readonly string[];
+  readonly make: () => UsageRequestLog;
+}
+
 export const EMPTY_TOTALS: UsageTokenTotals = {
   uncachedInputTokens: 0,
   cachedInputTokens: 0,
@@ -132,6 +159,8 @@ export type ProviderUsageReader<Config, R> =
       readonly kind: "transcripts";
       readonly provider: UsageProviderKind;
       readonly format: TranscriptUsageFormat<unknown>;
+      /** Absent when the transcripts say nothing about a request beyond its usage. */
+      readonly requestLog?: UsageRequestLogFormat;
       readonly resolveServiceTiers?: (
         records: readonly UsageRecord[],
       ) => Effect.Effect<ReadonlyMap<UsageRecord, UsageSpeed>, never, R>;
@@ -158,6 +187,11 @@ export type ProviderUsageReader<Config, R> =
       readonly scan: (
         input: ProviderUsageScanInput<Config>,
       ) => Effect.Effect<ReadonlyArray<ProviderUsageScan>, UsageReadError, R>;
+      /** Absent when the source says nothing about a request beyond its usage. */
+      readonly readRequests?: (input: {
+        readonly instances: ReadonlyArray<ProviderUsageInstance<Config>>;
+        readonly sinceMs: number;
+      }) => Effect.Effect<ReadonlyArray<UsageRequestRecord>, never, R>;
       /** Flushes any debounced disk cache associated with this scan reader. */
       readonly awaitPersisted?: (stateDir: string) => Effect.Effect<void, never, R>;
     });

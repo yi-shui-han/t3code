@@ -13,6 +13,8 @@ import {
 } from "@t3tools/provider-core/server/usage";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
+import { claudeRequestLog } from "./claudeRequestLog.ts";
+
 // Claude Code uses this model for local placeholders that never reached the API.
 export const CLAUDE_SYNTHETIC_MODEL = "<synthetic>";
 
@@ -142,6 +144,7 @@ export const claudeUsageReader: ProviderUsageReader<ClaudeSettings, Path.Path> =
   kind: "transcripts",
   provider: "claude",
   format: claudeUsageFormat,
+  requestLog: claudeRequestLog,
   directories: Effect.fn("claudeUsageReader.directories")(function* ({ config, environment }) {
     if (config === undefined) return [];
     const path = yield* Path.Path;

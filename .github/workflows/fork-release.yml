@@ -54,14 +54,14 @@ jobs:
               platform: mac,
               arch: arm64,
               target: dmg,
-              runner: macos-26,
+              runner: macos-latest,
               rust_target: aarch64-apple-darwin,
             }
           - {
               platform: mac,
               arch: x64,
               target: dmg,
-              runner: macos-26,
+              runner: macos-latest,
               rust_target: x86_64-apple-darwin,
             }
     env:

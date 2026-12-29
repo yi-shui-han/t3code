@@ -11,7 +11,7 @@ import {
   type UsageSummaryInput,
 } from "@t3tools/contracts/usage";
 import { CircleAlertIcon, ChevronDownIcon, InfoIcon, SlidersHorizontalIcon } from "lucide-react";
-import { T, useGT, useLocale, useMessages, Var, plural, part } from "gt-react";
+import { msg, T, useGT, useLocale, useMessages, Var, plural, part } from "gt-react";
 import { Fragment, useEffect, useEffectEvent, useRef, useState } from "react";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -96,6 +96,7 @@ import { UsagePriceOverrides } from "./UsagePriceOverrides";
 import { UsageProviderChart } from "./UsageProviderChart";
 import { SpeedPremium, UsageModelDialog } from "./UsageModelDialog";
 import { UsageShareBar } from "./UsageShareBar";
+import { UsageStatistics } from "./statistics/UsageStatistics";
 import {
   breakdownHourLabel,
   costTypeSegments,
@@ -213,7 +214,8 @@ export function UsagePage() {
     ),
   }));
   const metric = preferences.metric;
-  const showingLimits = metric === "limits";
+  const showingStatistics = preferences.statistics === true;
+  const showingLimits = metric === "limits" && !showingStatistics;
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [limitsNow, setLimitsNow] = useState(() => Date.now());
   const refreshingRef = useRef(false);
@@ -273,7 +275,7 @@ export function UsagePage() {
   };
   const selectMetric = (nextMetric: UsageMetric) => {
     if (nextMetric === "limits") setLimitsNow(Date.now());
-    updatePreferences({ metric: nextMetric });
+    updatePreferences({ metric: nextMetric, statistics: false });
   };
   const refreshLimits = (automatic = false) =>
     // Settled so the timestamp still advances when a refresh throws.
@@ -322,7 +324,7 @@ export function UsagePage() {
     event.preventDefault();
     event.stopPropagation();
     if (metricOption) selectMetric(metricOption.value);
-    if (periodOption && !showingLimits) selectWindow(periodOption.days);
+    if (periodOption && !showingLimits && !showingStatistics) selectWindow(periodOption.days);
   });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window capture keydown listener for usage metric, period, and close shortcuts
@@ -395,7 +397,9 @@ export function UsagePage() {
       ? gt`${{ start: formatDateTimeShort(shownWindow.sinceTime, shownWindow.timeZone, hour12, locale) }} to ${{ end: formatDateTimeShort(shownWindow.untilTime, shownWindow.timeZone, hour12, locale) }}`
       : gt`${{ start: formatDayShort(shownWindow.sinceDay, locale) }} to ${{ end: formatDayShort(shownWindow.untilDay, locale) }}`;
   const windowOptionLabel = WINDOW_OPTIONS.find((option) => option.days === windowDays)?.label;
-  const metricOptionLabel = METRIC_OPTIONS.find((option) => option.value === metric)?.label;
+  const metricOptionLabel = showingStatistics
+    ? msg("Statistics")
+    : METRIC_OPTIONS.find((option) => option.value === metric)?.label;
   const topbarContent = (
     <div className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 py-2 @4xl/usage-header:flex">
       <WorkspaceBreadcrumb ariaLabel={gt`Usage breadcrumb`} className="min-w-0">
@@ -427,7 +431,7 @@ export function UsagePage() {
           />
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
-      {!showingLimits ? (
+      {!showingLimits && !showingStatistics ? (
         <span className="hidden min-w-0 truncate text-xs text-muted-foreground @7xl/usage-header:block">
           {windowLabel}
         </span>
@@ -435,7 +439,7 @@ export function UsagePage() {
       <div className="ms-auto hidden shrink-0 items-center justify-end gap-2 @4xl/usage-header:flex">
         {/* Limits are always current, so they have no period. The period sits before the metric
             tabs so dropping it never moves them. */}
-        {showingLimits ? null : (
+        {showingLimits || showingStatistics ? null : (
           <ToggleGroup
             aria-label={gt`Usage period`}
             variant="segmented"
@@ -455,10 +459,11 @@ export function UsagePage() {
         <ToggleGroup
           aria-label={gt`Usage metric`}
           variant="segmented"
-          value={[metric]}
+          value={[showingStatistics ? "statistics" : metric]}
           onValueChange={(next) => {
             const value = next[0];
-            if (isUsageMetric(value)) selectMetric(value);
+            if (value === "statistics") updatePreferences({ statistics: true });
+            else if (isUsageMetric(value)) selectMetric(value);
           }}
         >
           {METRIC_OPTIONS.map((option) => (
@@ -466,12 +471,16 @@ export function UsagePage() {
               {m(option.label)}
             </Toggle>
           ))}
+          <Toggle value="statistics">
+            <T>Statistics</T>
+          </Toggle>
         </ToggleGroup>
         <Button
           onClick={refreshWindow}
           aria-label={showingLimits ? gt`Refresh limits` : gt`Refresh usage`}
           aria-busy={isRefreshing}
           disabled={isRefreshing || (!showingLimits && !canReadDiagnostics)}
+          hidden={showingStatistics}
           size="icon-sm"
           variant="ghost"
         >
@@ -479,7 +488,7 @@ export function UsagePage() {
         </Button>
       </div>
       <div className="ms-auto flex shrink-0 items-center justify-end gap-1 @4xl/usage-header:hidden">
-        {showingLimits ? null : (
+        {showingLimits || showingStatistics ? null : (
           <Select value={String(windowDays)} onValueChange={(value) => selectWindow(Number(value))}>
             <SelectTrigger
               aria-label={gt`Usage period`}
@@ -503,9 +512,10 @@ export function UsagePage() {
           </Select>
         )}
         <Select
-          value={metric}
+          value={showingStatistics ? "statistics" : metric}
           onValueChange={(value) => {
-            if (isUsageMetric(value)) selectMetric(value);
+            if (value === "statistics") updatePreferences({ statistics: true });
+            else if (isUsageMetric(value)) selectMetric(value);
           }}
         >
           <SelectTrigger
@@ -522,6 +532,9 @@ export function UsagePage() {
                 {m(option.label)}
               </SelectItem>
             ))}
+            <SelectItem value="statistics">
+              <T>Statistics</T>
+            </SelectItem>
           </SelectPopup>
         </Select>
         <Button
@@ -529,6 +542,7 @@ export function UsagePage() {
           aria-label={showingLimits ? gt`Refresh limits` : gt`Refresh usage`}
           aria-busy={isRefreshing}
           disabled={isRefreshing || (!showingLimits && !canReadDiagnostics)}
+          hidden={showingStatistics}
           size="icon-sm"
           variant="ghost"
         >
@@ -565,6 +579,15 @@ export function UsagePage() {
                 selectedEnvironmentIds={selectedEnvironmentIds}
                 hiddenProviders={hiddenProviders}
                 now={limitsNow}
+              />
+            ) : showingStatistics && canReadDiagnostics ? (
+              <UsageStatistics
+                selectedEnvironmentIds={selectedEnvironmentIds}
+                readableEnvironmentIds={selectedEnvironments
+                  .filter((environment) => environment.canReadDiagnostics)
+                  .map((environment) => environment.environmentId)}
+                hiddenProviders={hiddenProviders}
+                hour12={hour12}
               />
             ) : shown === null ? (
               <UsageSkeleton />

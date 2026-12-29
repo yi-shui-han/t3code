@@ -16,6 +16,7 @@ import {
 
 import * as CodexUsageHistory from "../../usage/CodexUsageHistory.ts";
 import { resolveCodexHomeLayout } from "./CodexHomeLayout.ts";
+import { codexRequestLog } from "./codexRequestLog.ts";
 
 const TokenCount = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 const CodexTokenUsage = Schema.Struct({
@@ -532,6 +533,7 @@ export const codexUsageReader: ProviderUsageReader<
   kind: "transcripts",
   provider: "codex",
   format: codexUsageFormat,
+  requestLog: codexRequestLog,
   resolveServiceTiers: Effect.fn("codexUsageReader.resolveServiceTiers")(function* (records) {
     const history = yield* CodexUsageHistory.CodexUsageHistory;
     const requests = new Map<CodexUsageHistory.CodexUsageHistoryRequest, UsageRecord>();

@@ -195,6 +195,40 @@ export const UsageSummary = Schema.Struct({
 });
 export type UsageSummary = typeof UsageSummary.Type;
 
+/** Model requests since `sinceMs`, at most 30 days back. */
+export const UsageRequestsInput = Schema.Struct({ sinceMs: NonNegativeInt });
+export type UsageRequestsInput = typeof UsageRequestsInput.Type;
+
+/** One model request. Fields its agent's log does not record are absent. */
+export const UsageRequest = Schema.Struct({
+  /** When it finished. */
+  atMs: NonNegativeInt,
+  provider: UsageProviderKind,
+  model: TrimmedNonEmptyString,
+  totals: UsageTokenTotals,
+  /** Null when no rate is known. */
+  costUsd: Schema.NullOr(Schema.Number),
+  /** From sending to the last token, retries by the agent excluded. */
+  durationMs: Schema.optional(NonNegativeInt),
+  firstTokenMs: Schema.optional(NonNegativeInt),
+  /** The model provider the agent sent it to, where it can have several. */
+  endpoint: Schema.optional(Schema.String),
+  effort: Schema.optional(Schema.String),
+  protocol: Schema.optional(Schema.String),
+  /** Present when it failed; empty when the log gives no reason. */
+  failure: Schema.optional(Schema.String),
+});
+export type UsageRequest = typeof UsageRequest.Type;
+
+export const UsageRequests = Schema.Struct({
+  readAt: Schema.String,
+  /** Newest first. */
+  requests: ForwardCompatibleArray(UsageRequest),
+  /** Older requests in the window were left out. */
+  truncated: Schema.Boolean,
+});
+export type UsageRequests = typeof UsageRequests.Type;
+
 export class UsageReadError extends Schema.TaggedError<UsageReadError>()("UsageReadError", {
   reason: Schema.Literals(["scanFailed", "invalidWindow"]),
   detail: TrimmedNonEmptyString,

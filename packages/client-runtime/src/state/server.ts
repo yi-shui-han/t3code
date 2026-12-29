@@ -1865,6 +1865,12 @@ export function createServerEnvironmentAtoms<R, E>(
         );
       }),
     }),
+    usageRequests: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:usage-requests",
+      tag: WS_METHODS.serverGetUsageRequests,
+      staleTimeMs: USAGE_STALE_TIME_MS,
+      idleTtlMs: USAGE_IDLE_TTL_MS,
+    }),
     /** A finished year, so a saved answer is never read again. */
     wrappedHistory: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:wrapped-history",

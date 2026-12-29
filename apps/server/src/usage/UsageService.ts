@@ -15,6 +15,8 @@ import {
   type UsageProviderKind,
   type UsageSource,
   type UsagePricing,
+  type UsageRequests,
+  type UsageRequestsInput,
   type UsageSummaryInput,
   USAGE_CONTRACT_VERSION,
   UsageSummary,
@@ -53,6 +55,7 @@ import type {
   ProviderUsageInstance,
   TranscriptUsageFormat,
   UsageRecord,
+  UsageRequestRecord,
 } from "@t3tools/provider-core/server/usage";
 import { grokUsageFormat } from "./grokTranscriptUsage.ts";
 import {
@@ -68,9 +71,11 @@ import {
   createOverrideRateTable,
   isUnlistedModel,
   parseRateTable,
+  priceUsageWithCacheSavings,
   type RateTable,
   sameRateTable,
 } from "./usagePricing.ts";
+import { makeTranscriptRequestReader, selectRequests, toUsageRequest } from "./usageRequests.ts";
 import { piLaunchSessionDir } from "@t3tools/provider-pi/server/usage";
 import {
   DESKTOP_HOST_SCOPE_ENV,
@@ -117,6 +122,8 @@ const SUMMARY_CACHE_CAPACITY = 16;
 const PERSISTED_SUMMARY_LIMIT = 6;
 const SUMMARY_DISK_CACHE_FILE_NAME = "usage-summary-cache-v1.json";
 const FILE_ROLLUP_CONTEXT_LIMIT = 2;
+const MAX_REQUESTS_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
+const MAX_REQUESTS = 20_000;
 
 const transcriptReaders = BUILT_IN_USAGE_DRIVERS.flatMap((driver) =>
   driver.usage?.kind === "transcripts" ? [{ driver, reader: driver.usage }] : [],
@@ -136,6 +143,10 @@ const transcriptFormats = new Map(
   transcriptReaders.map(({ reader }) => [reader.provider, reader.format] as const),
 );
 transcriptFormats.set("grok", grokUsageFormat);
+
+const requestLogs = new Map(
+  transcriptReaders.map(({ reader }) => [reader.provider, reader.requestLog] as const),
+);
 
 interface TranscriptSource {
   readonly provider: UsageProviderKind;
@@ -346,6 +357,9 @@ export class UsageService extends Context.Service<
   UsageService,
   {
     readonly readSummary: (input: UsageSummaryInput) => Effect.Effect<UsageSummary, UsageReadError>;
+    readonly readRequests: (
+      input: UsageRequestsInput,
+    ) => Effect.Effect<UsageRequests, UsageReadError>;
     readonly refreshRates: Effect.Effect<UsagePricing>;
     readonly readRates: Effect.Effect<RateTable | null>;
   }
@@ -2855,7 +2869,104 @@ export const make = Effect.gen(function* () {
     return summary;
   });
 
-  return { readSummary, refreshRates, readRates, awaitPersisted } as const;
+  const transcriptRequests = makeTranscriptRequestReader();
+  const requestsLock = yield* Semaphore.make(1);
+
+  /** Separate from the summary scan, whose cache drops everything but tokens. */
+  const readRequests = Effect.fn("UsageService.readRequests")(
+    function* (input: UsageRequestsInput) {
+      const nowMs = yield* Clock.currentTimeMillis;
+      const sinceMs = Math.max(input.sinceMs, nowMs - MAX_REQUESTS_WINDOW_MS);
+      const settings = yield* readSettings;
+      const { dirs } = yield* resolveTranscriptDirs(settings, sinceMs, false).pipe(
+        Effect.provideContext(readerContext),
+      );
+      const listed = yield* Effect.forEach(dirs, (source) =>
+        Effect.promise(() =>
+          listTranscriptFiles(
+            source.transcriptDirs,
+            sinceMs,
+            source.fileName === undefined ? undefined : { fileName: source.fileName },
+          ),
+        ).pipe(Effect.map(({ files }) => files.map((file) => ({ source, path: file.path })))),
+      );
+      const files = listed.flat();
+      const fromTranscripts = yield* Effect.forEach(
+        files,
+        ({ source, path: filePath }) =>
+          Effect.promise(() =>
+            transcriptRequests.read(filePath, source.format, requestLogs.get(source.provider)),
+          ),
+        { concurrency: TRANSCRIPT_READ_CONCURRENCY },
+      );
+      transcriptRequests.keepOnly(new Set(files.map((file) => file.path)));
+      const fromScans = yield* Effect.forEach(
+        scanReaders,
+        Effect.fnUntraced(function* ({ driver, reader }) {
+          const instances = yield* usageInstances(driver, settings);
+          if (instances.length === 0) return [];
+          if (reader.readRequests !== undefined) {
+            return yield* reader.readRequests({ instances, sinceMs });
+          }
+          const sources = yield* reader.scan({
+            instances,
+            settings,
+            windowStartMs: sinceMs,
+            retentionCutoffMs: sinceMs,
+            awaitRefresh: false,
+            fromMemory: true,
+            stateDir: config.stateDir,
+          });
+          return sources.flatMap((source) =>
+            (source.files ?? []).flatMap((file) =>
+              file.records.map((record): UsageRequestRecord => ({ record })),
+            ),
+          );
+        }),
+      ).pipe(Effect.provideContext(readerContext));
+      const selected = selectRequests(
+        [...fromTranscripts, ...fromScans].flat(),
+        sinceMs,
+        MAX_REQUESTS,
+      );
+
+      yield* ensureRates(false);
+      const priceOverrides = createOverrideRateTable(settings.usagePriceOverrides);
+      const modelAliases = resolveModelAliases(settings.usageModelAliases);
+      const priceable = selected.requests.map((request) => {
+        const { rateModel: ownRateModel, ...record } = request.record;
+        const alias = modelAliases.get(record.model);
+        const model = alias ?? record.model;
+        const rateModel =
+          alias === undefined ? ownRateModel : providerRateModels.get(record.provider)?.(alias);
+        return {
+          request,
+          record: { ...record, model, ...(rateModel === undefined ? {} : { rateModel }) },
+        };
+      });
+      yield* refreshForUnlistedModels(
+        new Set(
+          priceable
+            .filter(({ record }) => !priceOverrides.has(record.model.trim()))
+            .map(({ record }) => record.rateModel ?? record.model),
+        ),
+      );
+      return {
+        readAt: DateTime.formatIso(DateTime.makeUnsafe(nowMs)),
+        requests: priceable.map(({ request, record }) =>
+          toUsageRequest(
+            request,
+            record.model,
+            priceUsageWithCacheSavings(rates, record, priceOverrides),
+          ),
+        ),
+        truncated: selected.truncated,
+      } satisfies UsageRequests;
+    },
+    (effect) => requestsLock.withPermits(1)(effect),
+  );
+
+  return { readSummary, readRequests, refreshRates, readRates, awaitPersisted } as const;
 });
 
 const encodeRevisionPayload = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));

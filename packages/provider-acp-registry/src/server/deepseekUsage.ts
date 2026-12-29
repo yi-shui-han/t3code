@@ -24,6 +24,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 import type { AcpRegistrySettings } from "../settings.ts";
+import { readDeepSeekRequests } from "./deepseekRequests.ts";
 
 const ZSTD_MAGIC = 0xfd2fb528;
 const ZSTD_SKIPPABLE_MAGIC_MIN = 0x184d2a50;
@@ -144,26 +145,26 @@ export function decompressDeepSeekZstd(buffer: Buffer): {
   };
 }
 
-function asRecord(value: unknown): Record<string, unknown> | null {
+export function asRecord(value: unknown): Record<string, unknown> | null {
   return typeof value === "object" && value !== null && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : null;
 }
 
-function asNonEmptyString(value: unknown): string {
+export function asNonEmptyString(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
 }
 
-function asNonNegativeInt(value: unknown): number | null {
+export function asNonNegativeInt(value: unknown): number | null {
   return typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : null;
 }
 
-function asTimestampMs(value: unknown): number | null {
+export function asTimestampMs(value: unknown): number | null {
   if (typeof value === "number" && Number.isFinite(value) && value > 0) return Math.trunc(value);
   return parseTimestampMs(value);
 }
 
-function extractUsageObject(
+export function extractUsageObject(
   type: string,
   data: Record<string, unknown>,
 ): Record<string, unknown> | null {
@@ -336,7 +337,7 @@ function isPreferredCandidate(
   return candidate.path.localeCompare(current.path) < 0;
 }
 
-async function listDeepSeekSessionFiles(rootDir: string): Promise<{
+export async function listDeepSeekSessionFiles(rootDir: string): Promise<{
   readonly files: readonly SessionFileCandidate[];
   readonly missing: boolean;
   readonly hadError: boolean;
@@ -762,6 +763,12 @@ export const deepSeekUsageReader: ProviderUsageReader<AcpRegistrySettings, DeepS
         config: instance.config,
       }),
     awaitPersisted: awaitDeepSeekUsageCachePersisted,
+    readRequests: Effect.fn("deepSeekUsageReader.readRequests")(function* ({ instances, sinceMs }) {
+      const roots = yield* Effect.forEach(instances, ({ environment }) =>
+        resolveDeepSeekSessionsDirs(environment),
+      );
+      return yield* readDeepSeekRequests(new Set(roots.flat()), sinceMs);
+    }),
     scan: Effect.fn("deepSeekUsageReader.scan")(function* ({
       instances,
       windowStartMs,
