@@ -1,0 +1,240 @@
+name: Fork release
+
+# Builds this fork's desktop apps and publishes them as the GitHub release its
+# installed apps update from. The upstream release workflows need upstream's
+# runners, signing accounts and repository, so they stay disabled here.
+#
+# Push a tag to release: vMAJOR.MINOR.(PATCH * 100 + revision). v0.1.1801 is
+# revision 1 on top of upstream 0.1.18, and upstream 0.1.19 becomes v0.1.1901,
+# so every release sorts above the one before it.
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to build without publishing, for example 0.1.1801"
+        required: true
+        type: string
+
+concurrency:
+  group: fork-release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build ${{ matrix.platform }} ${{ matrix.arch }}
+    if: github.repository != 'pingdotgg/t3code'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {
+              platform: win,
+              arch: x64,
+              target: nsis,
+              runner: windows-2025,
+              rust_target: x86_64-pc-windows-msvc,
+            }
+          - {
+              platform: linux,
+              arch: x64,
+              target: AppImage,
+              runner: ubuntu-24.04,
+              rust_target: x86_64-unknown-linux-gnu,
+            }
+          - {
+              platform: mac,
+              arch: arm64,
+              target: dmg,
+              runner: macos-26,
+              rust_target: aarch64-apple-darwin,
+            }
+          - {
+              platform: mac,
+              arch: x64,
+              target: dmg,
+              runner: macos-26,
+              rust_target: x86_64-apple-darwin,
+            }
+    env:
+      T3CODE_DESKTOP_UPDATE_REPOSITORY: ${{ github.repository }}
+    steps:
+      # checkout's credential cleanup fails on the orphaned gitlinks in .repos.
+      - name: Checkout
+        shell: bash
+        env:
+          CHECKOUT_REF: ${{ github.sha }}
+          GIT_TERMINAL_PROMPT: "0"
+        run: |
+          set -euo pipefail
+          git init .
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          git fetch --no-tags --depth=1 origin "$CHECKOUT_REF"
+          git sparse-checkout set --no-cone '/*' '!/.repos/'
+          git checkout --detach FETCH_HEAD
+
+      - name: Resolve version
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          version="${INPUT_VERSION:-${GITHUB_REF_NAME#v}}"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Bad version: $version"; exit 1; }
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Install Linux build packages
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libsecret-1-dev pkg-config libgtk-3-0t64 libnss3 libasound2t64 libgbm1 imagemagick patchelf
+
+      - name: Setup Rust
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add ${{ matrix.rust_target }}
+
+      - name: Setup dependencies
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=@t3tools/desktop... --filter=t3... --filter=@t3tools/scripts...
+
+      - name: Ensure Rosetta for x64 bytecode generation
+        if: matrix.platform == 'mac' && matrix.arch == 'x64'
+        run: /usr/bin/arch -x86_64 /usr/bin/true || sudo softwareupdate --install-rosetta --agree-to-license
+
+      # macOS installs an update only when it is signed by the certificate that
+      # signed the running app, so every release uses this same self-signed one.
+      - name: Import macOS signing certificate
+        if: matrix.platform == 'mac'
+        env:
+          MAC_SELF_SIGNED_P12: ${{ secrets.MAC_SELF_SIGNED_P12 }}
+          MAC_SELF_SIGNED_PASSWORD: ${{ secrets.MAC_SELF_SIGNED_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$MAC_SELF_SIGNED_P12" || { echo "::error::MAC_SELF_SIGNED_P12 is not set."; exit 1; }
+          p12="$RUNNER_TEMP/signing.p12"
+          cer="$RUNNER_TEMP/signing.pem"
+          printf '%s' "$MAC_SELF_SIGNED_P12" | base64 --decode > "$p12"
+          openssl pkcs12 -in "$p12" -passin env:MAC_SELF_SIGNED_PASSWORD -nokeys -out "$cer" ||
+            openssl pkcs12 -legacy -in "$p12" -passin env:MAC_SELF_SIGNED_PASSWORD -nokeys -out "$cer"
+          sudo security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain "$cer"
+          {
+            echo "CSC_LINK=$p12"
+            echo "CSC_KEY_PASSWORD=$MAC_SELF_SIGNED_PASSWORD"
+            echo "T3CODE_DESKTOP_MAC_SELF_SIGNED=true"
+          } >> "$GITHUB_ENV"
+
+      # The public T3 Connect identifiers every source build may use.
+      - name: Configure build
+        shell: bash
+        run: |
+          cp .env.example .env
+          node scripts/update-release-package-versions.ts "$VERSION"
+
+      - name: Build desktop app
+        shell: bash
+        run: >-
+          vp run dist:desktop:artifact
+          --platform ${{ matrix.platform }}
+          --target ${{ matrix.target }}
+          --arch ${{ matrix.arch }}
+          --build-version "$VERSION"
+          --verbose
+
+      - name: Verify macOS signature
+        if: matrix.platform == 'mac'
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/verify"
+          ditto -x -k release/*.zip "$RUNNER_TEMP/verify"
+          app="$(find "$RUNNER_TEMP/verify" -maxdepth 1 -name '*.app' -print -quit)"
+          codesign --verify --deep --strict "$app"
+          codesign --display --requirements - "$app" 2>&1 | tee "$RUNNER_TEMP/requirement"
+          grep -Eq 'certificate (leaf|root) = H"' "$RUNNER_TEMP/requirement"
+
+      - name: Collect release files
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          mkdir -p publish
+          for file in release/*.{exe,AppImage,deb,dmg,zip,blockmap,yml}; do
+            [[ "$file" == */builder-debug.yml ]] || cp "$file" publish/
+          done
+          # Both Macs write latest-mac.yml; the release job merges them.
+          if [[ "${{ matrix.platform }}-${{ matrix.arch }}" == mac-x64 ]]; then
+            mv publish/latest-mac.yml publish/latest-mac-x64.yml
+          fi
+          ls -l publish
+          manifests=(publish/latest*.yml)
+          (( ${#manifests[@]} == 1 )) || { echo "::error::Expected one update manifest."; exit 1; }
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-${{ matrix.platform }}-${{ matrix.arch }}
+          path: publish/*
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    name: Publish release
+    needs: build
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        env:
+          GIT_TERMINAL_PROMPT: "0"
+        run: |
+          set -euo pipefail
+          git init .
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          git fetch --no-tags --depth=1 origin "$GITHUB_SHA"
+          git sparse-checkout set --no-cone '/*' '!/.repos/'
+          git checkout --detach FETCH_HEAD
+
+      - name: Setup dependencies
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=@t3tools/scripts...
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: desktop-*
+          path: assets
+          merge-multiple: true
+
+      - name: Merge macOS update manifests
+        run: |
+          node scripts/merge-update-manifests.ts --platform mac assets/latest-mac.yml assets/latest-mac-x64.yml
+          rm assets/latest-mac-x64.yml
+
+      # Uploads to a draft first: publishing is what offers the update, and an
+      # app must never see a manifest whose installer is still uploading.
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          for manifest in latest.yml latest-linux.yml latest-mac.yml; do test -s "assets/$manifest"; done
+          (cd assets && sha256sum -- * > ../SHA256SUMS)
+          gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1 ||
+            gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "T3 Code ${GITHUB_REF_NAME#v}" \
+              --notes "$(git log -1 --format=%B)"
+          gh release upload "$GITHUB_REF_NAME" assets/* SHA256SUMS --clobber
+          gh release edit "$GITHUB_REF_NAME" --draft=false --latest
