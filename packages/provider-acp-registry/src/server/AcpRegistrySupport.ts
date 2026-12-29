@@ -32,6 +32,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import { withDeepSeekModels } from "./deepseekModels.ts";
 import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
 import * as PlatformError from "effect/PlatformError";
 import * as Ref from "effect/Ref";
@@ -2515,13 +2516,34 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
         }),
       );
 
+  const resolveWithModels: AcpRegistryCatalog["Service"]["resolve"] = (
+    settings,
+    cwd,
+    environment,
+  ) =>
+    resolve(settings, cwd, environment).pipe(
+      Effect.flatMap((resolved) =>
+        withDeepSeekModels(settings.commandPath, resolved.spawn).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
+          // Without them the agent still runs with its own models.
+          Effect.catch((cause) =>
+            Effect.logWarning("Could not add DeepSeek Harness desktop models", { cause }).pipe(
+              Effect.as(resolved.spawn),
+            ),
+          ),
+          Effect.map((spawn) => ({ ...resolved, spawn })),
+        ),
+      ),
+    );
+
   return AcpRegistryCatalog.of({
     search,
     prepare,
     refreshIndex,
     invalidateIndex,
     inspect,
-    resolve,
+    resolve: resolveWithModels,
     uninstallManagedBinary,
   });
 });

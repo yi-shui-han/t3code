@@ -28,6 +28,7 @@ import type * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
 import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
+import { deepSeekAcpLauncherArgs } from "./deepseekModels.ts";
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
 import {
   findModelConfigOption,
@@ -479,24 +480,8 @@ const discoverAcpRegistryModelOptions = Effect.fn("AcpRegistryProbe.discoverMode
 
 const isolateDeepSeekProbeHistory = Effect.fn("AcpRegistryProbe.isolateDeepSeekProbeHistory")(
   function* (commandPath: string, spawn: AcpSessionRuntime.AcpSpawnInput) {
-    const resolvedCommand = commandPath || spawn.command;
-    const executable = resolvedCommand.split(/[\\/]/u).at(-1) ?? "";
-    const isDshExecutable =
-      /^dsh(?:\.cmd|\.exe)?$/iu.test(executable) ||
-      /deepseek/iu.test(executable) ||
-      spawn.args.some((arg) =>
-        /(?:@deepseek-ai[\\/]dsh-desktop-host|dsh-desktop-host)/iu.test(arg),
-      );
-    if (!isDshExecutable) return spawn;
-
-    const argumentSeparator = spawn.args.indexOf("--");
-    const launcherArgs =
-      argumentSeparator === -1 ? spawn.args : spawn.args.slice(0, argumentSeparator);
-    const usesAcpProfile =
-      launcherArgs[0] === "acp" ||
-      launcherArgs.includes("--profile=acp") ||
-      launcherArgs.some((arg, index) => arg === "--profile" && launcherArgs[index + 1] === "acp");
-    if (!usesAcpProfile) return spawn;
+    const launcherArgs = deepSeekAcpLauncherArgs(commandPath, spawn);
+    if (launcherArgs === null) return spawn;
 
     // DeepSeek persists session/new before any prompt and does not advertise session/delete.
     const fs = yield* FileSystem.FileSystem;
