@@ -53,6 +53,8 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
   hiddenThreads: readonly EnvironmentThreadShell[];
   onDragProject: ((key: string | null) => void) | undefined;
   draggedProject: SidebarProjectSnapshot | undefined;
+  /** The machine folder this one is in. */
+  parentRow: string | undefined;
   onDropProject: (group: SidebarProjectSnapshot) => void;
   onToggle: (group: SidebarProjectSnapshot) => void;
   onNewThread: (group: SidebarProjectSnapshot) => void;
@@ -98,6 +100,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
       <button
         type="button"
         data-sidebar-row={rowId}
+        data-sidebar-parent={props.parentRow}
         data-project-folder={group.projectKey}
         aria-expanded={!collapsed}
         draggable={!!props.onDragProject}

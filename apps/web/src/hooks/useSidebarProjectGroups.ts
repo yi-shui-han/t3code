@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   getProjectOrderKey,
   selectProjectGroupingSettings,
+  showsMachineFolders,
 } from "@t3tools/client-runtime/state/project-grouping";
 import { filterVisibleThreadListThreads } from "@t3tools/client-runtime/state/thread-list";
 import {
@@ -172,6 +173,7 @@ export function useSidebarProjectGroups(excludedEnvironmentIds?: ReadonlySet<Env
   const sortOrder = useClientSettings((s) => s.sidebarProjectSortOrder);
   const ranks = useProjectSortRanks(sortOrder, "visible");
   const groupingSettings = useClientSettings(selectProjectGroupingSettings);
+  const machineFolders = useClientSettings(showsMachineFolders);
   const environments = useEnvironmentIdentities();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const resolve = useMessages();
@@ -191,7 +193,7 @@ export function useSidebarProjectGroups(excludedEnvironmentIds?: ReadonlySet<Env
     {
       projects: sortOrder === "manual" ? orderedProjects : projects,
       excludedEnvironmentIds,
-      groupScratchProjects: true,
+      groupScratchProjects: !machineFolders,
       settings: groupingSettings,
       primaryEnvironmentId,
       resolveEnvironmentLabel: (environmentId) => labels.get(environmentId) ?? null,

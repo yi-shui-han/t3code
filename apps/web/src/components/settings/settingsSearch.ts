@@ -580,6 +580,14 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("beta thread group tint colour background highlight sidebar")],
   },
   {
+    id: "sidebar-machine-folders",
+    title: msg("Group projects by computer"),
+    to: "/settings/labs",
+    // Shown inside the boring sidebar row only while it is on, so search lands on the parent.
+    targetId: "boring-sidebar",
+    searchTerms: [msg("machine environment device folder sidebar tree")],
+  },
+  {
     id: "boring-sidebar-multiline",
     title: msg("Two-line folder rows"),
     to: "/settings/labs",

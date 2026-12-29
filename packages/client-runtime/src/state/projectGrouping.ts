@@ -23,7 +23,21 @@ export interface ProjectGroupingSettings {
 
 export type ProjectGroupingMode = SidebarProjectGroupingMode;
 
+const NO_GROUPING_OVERRIDES: ProjectGroupingSettings["sidebarProjectGroupingOverrides"] = {};
+
+/** Whether the sidebar puts project folders under the computer they are on. */
+export function showsMachineFolders(settings: ClientSettings): boolean {
+  return settings.boringSidebarEnabled && settings.sidebarMachineFolders;
+}
+
 export function selectProjectGroupingSettings(settings: ClientSettings): ProjectGroupingSettings {
+  // A project shared by two computers has a folder under each.
+  if (showsMachineFolders(settings)) {
+    return {
+      sidebarProjectGroupingMode: "separate",
+      sidebarProjectGroupingOverrides: NO_GROUPING_OVERRIDES,
+    };
+  }
   return {
     sidebarProjectGroupingMode: settings.sidebarProjectGroupingMode,
     sidebarProjectGroupingOverrides: settings.sidebarProjectGroupingOverrides,

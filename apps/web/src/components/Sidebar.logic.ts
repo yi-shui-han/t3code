@@ -1204,6 +1204,31 @@ export function groupSidebarThreadsByProject<
   return folders.filter((folder) => folder.threads.length > 0 || keepEmpty(folder.group));
 }
 
+/** The groups' computers: in the user's order, then as `known` lists them. */
+export function orderSidebarMachines(
+  groups: readonly { readonly environmentId: EnvironmentId }[],
+  known: readonly EnvironmentId[],
+  preferred: readonly string[],
+): readonly EnvironmentId[] {
+  const present = new Set(groups.map((group) => group.environmentId));
+  return orderItemsByPreferredIds({
+    items: [...new Set([...known.filter((id) => present.has(id)), ...present])],
+    preferredIds: preferred,
+    getId: (id) => id,
+  });
+}
+
+/** Puts `moved` in `target`'s place, shifting the ones between them. */
+export function moveSidebarMachine(
+  order: readonly EnvironmentId[],
+  moved: EnvironmentId,
+  target: EnvironmentId | undefined,
+): readonly EnvironmentId[] {
+  const to = target === undefined ? -1 : order.indexOf(target);
+  if (to === -1 || !order.includes(moved)) return order;
+  return order.filter((id) => id !== moved).toSpliced(to, 0, moved);
+}
+
 export type SidebarTopStatusKind =
   | "approval"
   | "done"

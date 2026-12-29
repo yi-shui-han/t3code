@@ -115,6 +115,7 @@ function BoringSidebarRow() {
     >
       {settings.boringSidebarEnabled ? (
         <div className="mt-2 mb-2 border-l-2 border-border/60 ps-3">
+          <MachineFoldersRow />
           <BoringSidebarMultilineRow />
         </div>
       ) : null}
@@ -162,6 +163,28 @@ function ThreadGroupTintRow() {
             updateSettings({ sidebarThreadGroupTint: Boolean(checked) })
           }
           aria-label={gt`Group color background`}
+        />
+      }
+    />
+  );
+}
+
+function MachineFoldersRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      {...searchableSetting("sidebar-machine-folders")}
+      devicePreference
+      className="px-0 py-2 sm:px-0"
+      description={gt`Put project folders under the computer they are on. Drag a computer to move it, or right-click it to rename it.`}
+      control={
+        <Switch
+          checked={settings.sidebarMachineFolders}
+          onCheckedChange={(checked) => updateSettings({ sidebarMachineFolders: Boolean(checked) })}
+          aria-label={gt`Group projects by computer`}
         />
       }
     />
